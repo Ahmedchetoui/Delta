@@ -106,7 +106,7 @@ const OrderConfirmation = () => {
                 <h3 className="text-lg font-semibold text-yellow-800 mb-2">{tx('Important - Conservez ces informations', 'مهم - احتفظ بهذه المعلومات')}</h3>
                 <div className="text-sm text-yellow-700 space-y-2">
                   <p><strong>{t('orderNumberLabel')}</strong> {orderNumber}</p>
-                  <p><strong>{tx('Code colis Fiabilo :', 'رمز طرد Fiabilo:')}</strong> {tx("fourni après l'expédition (code-barres)", 'يُقدَّم بعد الشحن (باركود)')}</p>
+                  <p><strong>{tx('Code colis Tunigo :', 'رمز طرد Tunigo:')}</strong> {tx("fourni après l'expédition (code-barres)", 'يُقدَّم بعد الشحن (باركود)')}</p>
                   <p><strong>{tx('Téléphone :', 'الهاتف:')}</strong> {tx('les 8 derniers chiffres de votre numéro', 'آخر 8 أرقام من رقم هاتفك')}</p>
                   <p className="mt-3 font-medium">
                     {tx('Ces informations sont nécessaires pour suivre votre commande.', 'هذه المعلومات ضرورية لمتابعة طلبك.')}

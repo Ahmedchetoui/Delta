@@ -28,7 +28,7 @@ const orderSchema = new mongoose.Schema({
     product: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Product',
-      required: true
+      required: false
     },
     name: {
       type: String,
@@ -66,11 +66,16 @@ const orderSchema = new mongoose.Schema({
     },
     lastName: {
       type: String,
-      required: true
+      required: false,
+      default: ''
     },
     phone: {
       type: String,
       required: true
+    },
+    phone2: {
+      type: String,
+      default: ''
     },
     email: {
       type: String,
@@ -78,11 +83,13 @@ const orderSchema = new mongoose.Schema({
     },
     street: {
       type: String,
-      required: true
+      required: false,
+      default: ''
     },
     city: {
       type: String,
-      required: true
+      required: false,
+      default: ''
     },
     governorate: {
       type: String,
@@ -94,6 +101,39 @@ const orderSchema = new mongoose.Schema({
       default: 'Tunisie'
     },
     additionalInfo: String
+  },
+  source: {
+    type: String,
+    enum: ['website', 'messenger', 'manual'],
+    default: 'website'
+  },
+  tunigoOptions: {
+    typeColis: {
+      type: String,
+      enum: ['1', '2', '3'],
+      default: '1'
+    },
+    ouvrir: {
+      type: String,
+      enum: ['Non', 'Oui'],
+      default: 'Non'
+    },
+    fragile: {
+      type: Boolean,
+      default: false
+    },
+    echange: {
+      type: Boolean,
+      default: false
+    },
+    article: {
+      type: String,
+      default: ''
+    },
+    nbEchange: {
+      type: Number,
+      default: 0
+    }
   },
   billingAddress: {
     firstName: String,
@@ -174,7 +214,7 @@ const orderSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
-  fiabilo: {
+  tunigo: {
     trackingCode: String,
     labelUrl: String,
     status: String,
@@ -396,10 +436,10 @@ orderSchema.index({ guestEmail: 1 });
 orderSchema.index({ user: 1, createdAt: -1 });
 // Accélère les recherches par statut de paiement
 orderSchema.index({ paymentStatus: 1, createdAt: -1 });
-// Accélère la recherche de commande par code colis Fiabilo ou numéro de suivi
+// Accélère la recherche de commande par code colis Tunigo ou numéro de suivi
 orderSchema.index({ trackingNumber: 1 });
-orderSchema.index({ 'fiabilo.trackingCode': 1 });
-orderSchema.index({ 'fiabilo.syncStatus': 1, createdAt: -1 });
+orderSchema.index({ 'tunigo.trackingCode': 1 });
+orderSchema.index({ 'tunigo.syncStatus': 1, createdAt: -1 });
 
 // Index textuel pour la recherche admin rapide (numéro commande, nom, prénom, téléphone, ville)
 orderSchema.index({

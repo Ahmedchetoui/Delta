@@ -7,8 +7,13 @@ const Category = require('../models/Category');
 const Order = require('../models/Order');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
 const { escapeRegex } = require('../utils/escapeRegex');
-const { syncOrderWithFiabilo } = require('../services/orderService');
-const { attachFiabiloTrackingToOrder, syncActiveFiabiloOrders } = require('../services/fiabiloService');
+const { syncOrderWithTunigo } = require('../services/orderService');
+const {
+  attachTunigoTrackingToOrder,
+  syncActiveTunigoOrders,
+  normalizeGovernorate,
+} = require('../services/tunigoService');
+const { normalizeGuestPhone } = require('../utils/phoneUtils');
 const { getImageUrl } = require('../middleware/upload');
 const { publishCatalogUpdate } = require('../services/catalogRealtime');
 
@@ -102,7 +107,7 @@ const buildSalesTimeline = (salesData, startDate, endDate, groupBy) => {
 router.use(authenticateToken, requireAdmin);
 
 router.use((req, res, next) => {
-  const affectsStock = /^\/(orders|fiabilo\/orders)(?:\/|$)/.test(req.path);
+  const affectsStock = /^\/(orders|tunigo\/orders)(?:\/|$)/.test(req.path);
   if (!affectsStock || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     return next();
   }
@@ -976,8 +981,8 @@ router.get('/orders', [
     const formattedOrders = orders.map(order => ({
       ...order,
       customerName: order.user
-        ? `${order.user.firstName} ${order.user.lastName}`
-        : `${order.shippingAddress.firstName} ${order.shippingAddress.lastName}`,
+        ? `${order.user.firstName} ${order.user.lastName}`.trim()
+        : `${order.shippingAddress?.firstName || ''} ${order.shippingAddress?.lastName || ''}`.trim(),
       customerEmail: order.user ? order.user.email : order.guestEmail,
       statusInFrench: getStatusInFrench(order.orderStatus),
       paymentStatusInFrench: getPaymentStatusInFrench(order.paymentStatus),
@@ -1030,8 +1035,8 @@ router.get('/orders/:id', async (req, res) => {
     const formattedOrder = {
       ...order,
       customerName: order.user
-        ? `${order.user.firstName} ${order.user.lastName}`
-        : `${order.shippingAddress.firstName} ${order.shippingAddress.lastName}`,
+        ? `${order.user.firstName} ${order.user.lastName}`.trim()
+        : `${order.shippingAddress?.firstName || ''} ${order.shippingAddress?.lastName || ''}`.trim(),
       customerEmail: order.user ? order.user.email : order.guestEmail,
       statusInFrench: getStatusInFrench(order.orderStatus),
       paymentStatusInFrench: getPaymentStatusInFrench(order.paymentStatus),
@@ -1056,34 +1061,34 @@ router.get('/orders/:id', async (req, res) => {
   }
 });
 
-// @route   GET /api/admin/orders/:id/fiabilo-tracking
-// @desc    Suivi livraison Fiabilo en temps réel
+// @route   GET /api/admin/orders/:id/tunigo-tracking
+// @desc    Suivi livraison Tunigo Delivery en temps réel
 // @access  Private (Admin)
-router.get('/orders/:id/fiabilo-tracking', async (req, res) => {
+router.get('/orders/:id/tunigo-tracking', async (req, res) => {
   try {
     const order = await Order.findById(req.params.id).lean();
     if (!order) {
       return res.status(404).json({ message: 'Commande non trouvée' });
     }
 
-    const trackingInfo = await attachFiabiloTrackingToOrder(order, { live: true });
-    if (!trackingInfo.fiabiloTracking && !trackingInfo.fiabiloTrackingError) {
+    const trackingInfo = await attachTunigoTrackingToOrder(order, { live: true });
+    if (!trackingInfo.tunigoTracking && !trackingInfo.tunigoTrackingError) {
       return res.status(400).json({
-        message: 'Aucun code de suivi Fiabilo pour cette commande',
+        message: 'Aucun code de suivi Tunigo pour cette commande',
       });
     }
 
-    if (trackingInfo.fiabiloTrackingError) {
+    if (trackingInfo.tunigoTrackingError) {
       return res.status(502).json({
-        message: trackingInfo.fiabiloTrackingError,
+        message: trackingInfo.tunigoTrackingError,
       });
     }
 
     res.json(trackingInfo);
   } catch (error) {
-    console.error('Erreur suivi Fiabilo admin:', error);
+    console.error('Erreur suivi Tunigo admin:', error);
     res.status(500).json({
-      message: error.message || 'Erreur lors du suivi Fiabilo',
+      message: error.message || 'Erreur lors du suivi Tunigo',
     });
   }
 });
@@ -1383,21 +1388,23 @@ router.get('/system/health', async (req, res) => {
   }
 });
 
-function buildFiabiloPendingFilter() {
+function buildTunigoPendingFilter() {
   return {
     orderStatus: { $ne: 'cancelled' },
+    'fiabilo.syncStatus': { $ne: 'synced' },
+    'fiabilo.trackingCode': { $exists: false },
     $or: [
-      { 'fiabilo.syncStatus': 'pending' },
-      { 'fiabilo.syncStatus': 'error' },
+      { 'tunigo.syncStatus': 'pending' },
+      { 'tunigo.syncStatus': 'error' },
       {
-        'fiabilo.syncStatus': { $exists: false },
-        'fiabilo.trackingCode': { $exists: false },
+        'tunigo.syncStatus': { $exists: false },
+        'tunigo.trackingCode': { $exists: false },
       },
     ],
   };
 }
 
-function formatFiabiloOrder(order) {
+function formatTunigoOrder(order) {
   const obj = order.toObject ? order.toObject() : order;
   return {
     ...obj,
@@ -1412,10 +1419,10 @@ function formatFiabiloOrder(order) {
   };
 }
 
-// @route   GET /api/admin/fiabilo/orders
-// @desc    Commandes en attente de validation Fiabilo
+// @route   GET /api/admin/tunigo/orders
+// @desc    Commandes en attente de validation Tunigo Delivery
 // @access  Private (Admin)
-router.get('/fiabilo/orders', [
+router.get('/tunigo/orders', [
   query('page').optional().isInt({ min: 1 }),
   query('limit').optional().isInt({ min: 1, max: 100 }),
   query('search').optional().isLength({ max: 100 }),
@@ -1427,7 +1434,7 @@ router.get('/fiabilo/orders', [
     }
 
     const { page = 1, limit = 20, search } = req.query;
-    const filter = buildFiabiloPendingFilter();
+    const filter = buildTunigoPendingFilter();
 
     if (search) {
       const safeSearch = escapeRegex(search);
@@ -1453,7 +1460,7 @@ router.get('/fiabilo/orders', [
     const total = await Order.countDocuments(filter);
 
     res.json({
-      orders: orders.map(formatFiabiloOrder),
+      orders: orders.map(formatTunigoOrder),
       pagination: {
         currentPage: parseInt(page, 10),
         totalPages: Math.ceil(total / limit),
@@ -1461,13 +1468,13 @@ router.get('/fiabilo/orders', [
       },
     });
   } catch (error) {
-    console.error('Erreur liste Fiabilo:', error);
-    res.status(500).json({ message: 'Erreur lors de la récupération des commandes Fiabilo' });
+    console.error('Erreur liste Tunigo:', error);
+    res.status(500).json({ message: 'Erreur lors de la récupération des commandes Tunigo' });
   }
 });
 
-// @route   GET /api/admin/fiabilo/orders/:id
-router.get('/fiabilo/orders/:id', async (req, res) => {
+// @route   GET /api/admin/tunigo/orders/:id
+router.get('/tunigo/orders/:id', async (req, res) => {
   try {
     const order = await Order.findById(req.params.id)
       .populate('user', 'firstName lastName email')
@@ -1477,15 +1484,15 @@ router.get('/fiabilo/orders/:id', async (req, res) => {
       return res.status(404).json({ message: 'Commande non trouvée' });
     }
 
-    res.json({ order: formatFiabiloOrder(order) });
+    res.json({ order: formatTunigoOrder(order) });
   } catch (error) {
-    console.error('Erreur détail Fiabilo:', error);
+    console.error('Erreur détail Tunigo:', error);
     res.status(500).json({ message: 'Erreur lors de la récupération de la commande' });
   }
 });
 
-// @route   POST /api/admin/fiabilo/orders/:id/confirm
-router.post('/fiabilo/orders/:id/confirm', async (req, res) => {
+// @route   POST /api/admin/tunigo/orders/:id/confirm
+router.post('/tunigo/orders/:id/confirm', async (req, res) => {
   try {
     const order = await Order.findById(req.params.id);
     if (!order) {
@@ -1494,30 +1501,30 @@ router.post('/fiabilo/orders/:id/confirm', async (req, res) => {
     if (order.orderStatus === 'cancelled') {
       return res.status(400).json({ message: 'Cette commande est annulée' });
     }
-    if (order.fiabilo?.syncStatus === 'synced' || order.fiabilo?.trackingCode) {
-      return res.status(400).json({ message: 'Cette commande est déjà enregistrée sur Fiabilo' });
+    if (order.tunigo?.syncStatus === 'synced' || order.tunigo?.trackingCode) {
+      return res.status(400).json({ message: 'Cette commande est déjà enregistrée sur Tunigo' });
     }
 
-    await syncOrderWithFiabilo(order._id, req.user._id);
+    await syncOrderWithTunigo(order._id, req.user._id);
 
     const updated = await Order.findById(order._id)
       .populate('user', 'firstName lastName email')
       .populate('items.product', 'name images slug');
 
     res.json({
-      message: 'Commande enregistrée sur Fiabilo avec succès',
-      order: formatFiabiloOrder(updated),
+      message: 'Commande enregistrée sur Tunigo Delivery avec succès',
+      order: formatTunigoOrder(updated),
     });
   } catch (error) {
-    console.error('Erreur confirmation Fiabilo:', error);
+    console.error('Erreur confirmation Tunigo:', error);
     res.status(500).json({
-      message: error.message || 'Erreur lors de l\'enregistrement sur Fiabilo',
+      message: error.message || 'Erreur lors de l\'enregistrement sur Tunigo',
     });
   }
 });
 
-// @route   PUT /api/admin/fiabilo/orders/:id
-router.put('/fiabilo/orders/:id', [
+// @route   PUT /api/admin/tunigo/orders/:id
+router.put('/tunigo/orders/:id', [
   body('shippingAddress.firstName').optional().trim().notEmpty(),
   body('shippingAddress.lastName').optional().trim().notEmpty(),
   body('shippingAddress.phone').optional().trim().notEmpty(),
@@ -1537,8 +1544,8 @@ router.put('/fiabilo/orders/:id', [
     if (!order) {
       return res.status(404).json({ message: 'Commande non trouvée' });
     }
-    if (order.fiabilo?.syncStatus === 'synced' || order.fiabilo?.trackingCode) {
-      return res.status(400).json({ message: 'Impossible de modifier une commande déjà envoyée à Fiabilo' });
+    if (order.tunigo?.syncStatus === 'synced' || order.tunigo?.trackingCode) {
+      return res.status(400).json({ message: 'Impossible de modifier une commande déjà envoyée à Tunigo' });
     }
 
     const { shippingAddress, notes } = req.body;
@@ -1560,23 +1567,23 @@ router.put('/fiabilo/orders/:id', [
 
     res.json({
       message: 'Commande mise à jour',
-      order: formatFiabiloOrder(updated),
+      order: formatTunigoOrder(updated),
     });
   } catch (error) {
-    console.error('Erreur modification Fiabilo:', error);
+    console.error('Erreur modification Tunigo:', error);
     res.status(500).json({ message: 'Erreur lors de la modification de la commande' });
   }
 });
 
-// @route   DELETE /api/admin/fiabilo/orders/:id
-router.delete('/fiabilo/orders/:id', async (req, res) => {
+// @route   DELETE /api/admin/tunigo/orders/:id
+router.delete('/tunigo/orders/:id', async (req, res) => {
   try {
     const order = await Order.findById(req.params.id);
     if (!order) {
       return res.status(404).json({ message: 'Commande non trouvée' });
     }
-    if (order.fiabilo?.syncStatus === 'synced' || order.fiabilo?.trackingCode) {
-      return res.status(400).json({ message: 'Impossible de supprimer une commande déjà envoyée à Fiabilo' });
+    if (order.tunigo?.syncStatus === 'synced' || order.tunigo?.trackingCode) {
+      return res.status(400).json({ message: 'Impossible de supprimer une commande déjà envoyée à Tunigo' });
     }
 
     if (order.stockDeducted) {
@@ -1585,34 +1592,259 @@ router.delete('/fiabilo/orders/:id', async (req, res) => {
     }
 
     order.orderStatus = 'cancelled';
-    order.cancellationReason = 'Supprimée par l\'admin (Fiabilo)';
+    order.cancellationReason = 'Supprimée par l\'admin (Tunigo)';
     order.cancelledBy = req.user._id;
     order.cancelledAt = new Date();
     await order.save();
 
     res.json({ message: 'Commande supprimée avec succès' });
   } catch (error) {
-    console.error('Erreur suppression Fiabilo:', error);
+    console.error('Erreur suppression Tunigo:', error);
     res.status(500).json({ message: 'Erreur lors de la suppression de la commande' });
   }
 });
 
-// @route   POST /api/admin/fiabilo/sync-statuses
-// @desc    Synchroniser manuellement les statuts des commandes actives auprès de Fiabilo
-// @access  Private (Admin)
-router.post('/fiabilo/sync-statuses', async (req, res) => {
+function splitFullName(fullName) {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { firstName: '', lastName: '' };
+  if (parts.length === 1) return { firstName: parts[0], lastName: '' };
+  return { firstName: parts[0], lastName: parts.slice(1).join(' ') };
+}
+
+function validateBatchRow(row) {
+  const nom = String(row?.nom || '').trim();
+  const phone = normalizeGuestPhone(row?.tel);
+  const phone2 = row?.tel2 ? normalizeGuestPhone(row.tel2) : '';
+  const gouvernerat = normalizeGovernorate(row?.gouvernerat);
+  const ville = String(row?.ville || '').trim();
+  const adresse = String(row?.adresse || '').trim();
+  const designation = String(row?.designation || '').trim();
+  const quantity = Math.max(1, parseInt(row?.nb_article || '1', 10) || 1);
+  const totalPrice = Number(row?.prix);
+  const msg = String(row?.msg || '').trim();
+  const typeColis = ['1', '2', '3'].includes(String(row?.type_colis || '1'))
+    ? String(row?.type_colis || '1')
+    : '1';
+  const ouvrir = row?.ouvrir === 'Oui' || row?.ouvrir === true || row?.ouvrir === '1' ? 'Oui' : 'Non';
+  const fragile = row?.fragile === true || row?.fragile === '1' || row?.fragile === 1 || row?.fragile === 'Oui';
+
+  if (!nom) return { error: 'Nom du client manquant' };
+  if (phone.length !== 8) return { error: 'Numéro de téléphone invalide (8 chiffres requis)' };
+  if (!adresse && !ville) return { error: 'Adresse ou ville requise' };
+  if (!designation) return { error: 'Désignation du produit manquante' };
+  if (!Number.isFinite(totalPrice) || totalPrice < 0) return { error: 'Prix invalide' };
+
+  return {
+    data: {
+      nom,
+      phone,
+      phone2,
+      gouvernerat,
+      ville: ville || adresse,
+      adresse: adresse || ville,
+      designation,
+      quantity,
+      totalPrice,
+      msg,
+      typeColis,
+      ouvrir,
+      fragile,
+      productId: row?.productId || null,
+    },
+  };
+}
+
+async function processBatchOrderRow(row, index, { sendToTunigo, adminUserId }) {
+  const clientRowId = row?.clientRowId ? String(row.clientRowId).trim() : null;
+  const idempotencyKey = clientRowId ? `batch-${clientRowId}`.slice(0, 128) : undefined;
+  const parsed = validateBatchRow(row);
+
+  if (parsed.error) {
+    return {
+      index,
+      clientRowId,
+      ok: false,
+      error: parsed.error,
+    };
+  }
+
+  const d = parsed.data;
+  const { firstName, lastName } = splitFullName(d.nom);
+  const unitPrice = Number((d.totalPrice / d.quantity).toFixed(3));
+
+  let order = idempotencyKey ? await Order.findOne({ idempotencyKey }) : null;
+
+  if (order && (order.tunigo?.syncStatus === 'synced' || order.tunigo?.trackingCode)) {
+    return {
+      index,
+      clientRowId,
+      ok: true,
+      alreadySynced: true,
+      orderId: order._id,
+      orderNumber: order.orderNumber,
+      trackingCode: order.tunigo?.trackingCode || null,
+      labelUrl: order.tunigo?.labelUrl || null,
+    };
+  }
+
+  const shippingAddress = {
+    firstName,
+    lastName,
+    phone: d.phone,
+    phone2: d.phone2,
+    street: d.adresse,
+    city: d.ville,
+    governorate: d.gouvernerat,
+    country: 'Tunisie',
+  };
+
+  const items = [{
+    ...(d.productId ? { product: d.productId } : {}),
+    name: d.designation,
+    price: unitPrice,
+    quantity: d.quantity,
+  }];
+
+  const tunigoOptions = {
+    typeColis: d.typeColis,
+    ouvrir: d.ouvrir,
+    fragile: d.fragile,
+  };
+
+  if (!order) {
+    order = new Order({
+      items,
+      shippingAddress,
+      billingAddress: shippingAddress,
+      paymentMethod: 'cash_on_delivery',
+      subtotal: d.totalPrice,
+      shippingCost: 0,
+      tax: 0,
+      total: d.totalPrice,
+      notes: { customer: d.msg },
+      guestEmail: d.phone,
+      source: 'messenger',
+      tunigoOptions,
+      stockDeducted: false,
+      tunigo: { syncStatus: 'pending' },
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    });
+    await order.save();
+  } else {
+    order.items = items;
+    order.shippingAddress = shippingAddress;
+    order.billingAddress = shippingAddress;
+    order.subtotal = d.totalPrice;
+    order.total = d.totalPrice;
+    order.notes = { ...(order.notes || {}), customer: d.msg };
+    order.guestEmail = d.phone;
+    order.tunigoOptions = tunigoOptions;
+    await order.save();
+  }
+
+  if (!sendToTunigo) {
+    return {
+      index,
+      clientRowId,
+      ok: true,
+      synced: false,
+      orderId: order._id,
+      orderNumber: order.orderNumber,
+      trackingCode: null,
+      labelUrl: null,
+    };
+  }
+
   try {
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || req.body?.limit || '50', 10)));
-    const result = await syncActiveFiabiloOrders({ limit });
+    await syncOrderWithTunigo(order._id, adminUserId);
+    const updated = await Order.findById(order._id).lean();
+    return {
+      index,
+      clientRowId,
+      ok: true,
+      synced: true,
+      orderId: order._id,
+      orderNumber: order.orderNumber,
+      trackingCode: updated?.tunigo?.trackingCode || null,
+      labelUrl: updated?.tunigo?.labelUrl || null,
+    };
+  } catch (err) {
+    return {
+      index,
+      clientRowId,
+      ok: false,
+      created: true,
+      orderId: order._id,
+      orderNumber: order.orderNumber,
+      error: err.message || 'Erreur lors de l\'envoi à Tunigo Delivery',
+    };
+  }
+}
+
+// @route   POST /api/admin/tunigo/batch-orders
+// @desc    Créer et envoyer un lot de commandes (Messenger / saisie rapide) vers Tunigo Delivery
+// @access  Private (Admin)
+router.post('/tunigo/batch-orders', [
+  body('orders').isArray({ min: 1, max: 100 }).withMessage('Liste de commandes invalide (1 à 100)'),
+  body('sendToTunigo').optional().isBoolean(),
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ message: 'Données invalides', errors: errors.array() });
+    }
+
+    const sendToTunigo = req.body.sendToTunigo !== false;
+    const rows = req.body.orders;
+    const results = [];
+
+    for (let i = 0; i < rows.length; i += 1) {
+      if (i > 0 && sendToTunigo) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      const rowResult = await processBatchOrderRow(rows[i], i, {
+        sendToTunigo,
+        adminUserId: req.user._id,
+      });
+      results.push(rowResult);
+    }
+
+    const summary = {
+      total: results.length,
+      succeeded: results.filter((r) => r.ok).length,
+      synced: results.filter((r) => r.ok && (r.synced || r.alreadySynced)).length,
+      failed: results.filter((r) => !r.ok).length,
+    };
 
     res.json({
-      message: 'Synchronisation Fiabilo terminée',
+      message: `${summary.succeeded}/${summary.total} commande(s) traitée(s)`,
+      summary,
+      results,
+    });
+  } catch (error) {
+    console.error('Erreur batch Tunigo:', error);
+    res.status(500).json({
+      message: error.message || 'Erreur lors du traitement du lot Tunigo',
+    });
+  }
+});
+
+// @route   POST /api/admin/tunigo/sync-statuses
+// @desc    Synchroniser manuellement les statuts des commandes actives auprès de Tunigo Delivery
+// @access  Private (Admin)
+router.post('/tunigo/sync-statuses', async (req, res) => {
+  try {
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || req.body?.limit || '50', 10)));
+    const result = await syncActiveTunigoOrders({ limit });
+
+    res.json({
+      message: 'Synchronisation Tunigo terminée',
       ...result,
     });
   } catch (error) {
-    console.error('Erreur synchronisation manuelle Fiabilo:', error);
+    console.error('Erreur synchronisation manuelle Tunigo:', error);
     res.status(500).json({
-      message: error.message || 'Erreur lors de la synchronisation des statuts Fiabilo',
+      message: error.message || 'Erreur lors de la synchronisation des statuts Tunigo',
     });
   }
 });

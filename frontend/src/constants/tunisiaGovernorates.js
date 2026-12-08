@@ -1,4 +1,4 @@
-/** Noms alignés sur la liste Fiabilo (fiabilo.tn) */
+/** Noms alignés sur la liste Tunigo Delivery (tunigodelivery.tn) */
 export const TUNISIA_GOVERNORATES = [
   'Ariana',
   'Beja',
@@ -26,10 +26,12 @@ export const TUNISIA_GOVERNORATES = [
   'Zaghouan',
 ];
 
+export const TUNIGO_GOVERNORATES = TUNISIA_GOVERNORATES.filter((g) => g !== 'Gafsa');
+
 export const DEFAULT_GOVERNORATE = 'Monastir';
 export const DEFAULT_CITY = '';
 
-/** Libellés arabes (affichage uniquement — la valeur envoyée reste le nom Fiabilo) */
+/** Libellés arabes (affichage uniquement — la valeur envoyée reste le nom Tunigo Delivery) */
 export const GOVERNORATE_LABELS_AR = {
   Ariana: 'أريانة',
   Beja: 'باجة',

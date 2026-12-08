@@ -18,11 +18,11 @@ const { MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS, PAYMENT_METHOD_COD } = require('../u
 const { processOrder } = require('../services/orderQueue');
 const { OrderServiceError } = require('../services/orderService');
 const {
-  attachFiabiloTrackingToOrder,
-  applyFiabiloTrackingToOrder,
-  trackFiabiloShipment,
-} = require('../services/fiabiloService');
-const { getFiabiloStateCategory } = require('../utils/fiabiloTracking');
+  attachTunigoTrackingToOrder,
+  applyTunigoTrackingToOrder,
+  trackTunigoShipment,
+} = require('../services/tunigoService');
+const { getTunigoStateCategory } = require('../utils/tunigoTracking');
 const { getImageUrl } = require('../middleware/upload');
 const { publishCatalogUpdate } = require('../services/catalogRealtime');
 
@@ -266,7 +266,7 @@ router.get('/stats/summary', authenticateToken, requireAdmin, async (req, res) =
 });
 
 // @route   GET /api/orders/track/:reference
-// @desc    Suivi par code colis Fiabilo (code-barres) ou téléphone client (8 chiffres)
+// @desc    Suivi par code colis Tunigo (code-barres) ou téléphone client (8 chiffres)
 // @access  Public (rate limited)
 router.get('/track/:reference', guestOrderLimiter, async (req, res) => {
   try {
@@ -324,7 +324,7 @@ router.get('/track/:reference', guestOrderLimiter, async (req, res) => {
 
       const mappedOrders = await Promise.all(
         orders.map(async (order) => {
-          const trackingInfo = await attachFiabiloTrackingToOrder(order, { live });
+          const trackingInfo = await attachTunigoTrackingToOrder(order, { live });
           return {
             ...mapOrderImages(order),
             ...trackingInfo,
@@ -341,13 +341,18 @@ router.get('/track/:reference', guestOrderLimiter, async (req, res) => {
       });
     }
 
-    // Code colis Fiabilo (code-barres)
-    const order = await Order.findOne({ 'fiabilo.trackingCode': reference })
+    // Code colis Tunigo (code-barres) — avec repli sur fiabilo.trackingCode pour anciennes commandes
+    const order = await Order.findOne({
+      $or: [
+        { 'tunigo.trackingCode': reference },
+        { 'fiabilo.trackingCode': reference },
+      ],
+    })
       .populate('items.product', 'name images slug')
       .lean();
 
     if (order) {
-      const trackingInfo = await attachFiabiloTrackingToOrder(order, { live });
+      const trackingInfo = await attachTunigoTrackingToOrder(order, { live });
       const mappedOrder = mapOrderImages(order);
 
       return res.json({
@@ -361,14 +366,13 @@ router.get('/track/:reference', guestOrderLimiter, async (req, res) => {
     }
 
     if (/^\d{9,20}$/.test(digitsOnly)) {
-      const { trackFiabiloShipment } = require('../services/fiabiloService');
       try {
-        const fiabiloTracking = await trackFiabiloShipment(reference);
+        const tunigoTracking = await trackTunigoShipment(reference);
         return res.json({
           order: null,
           trackingOnly: true,
           trackingCode: reference,
-          fiabiloTracking,
+          tunigoTracking,
           searchType: 'barcode',
         });
       } catch (error) {
@@ -389,14 +393,14 @@ router.get('/track/:reference', guestOrderLimiter, async (req, res) => {
   }
 });
 
-// @route   POST /api/orders/fiabilo-webhook
-// @desc    Webhook pour recevoir les changements d'état colis depuis Fiabilo
-// @access  Public (sécurisé par secret si FIABILO_WEBHOOK_SECRET est défini)
-router.post('/fiabilo-webhook', async (req, res) => {
+// @route   POST /api/orders/tunigo-webhook
+// @desc    Webhook pour recevoir les changements d'état colis depuis Tunigo Delivery
+// @access  Public (sécurisé par secret si TUNIGO_WEBHOOK_SECRET est défini)
+router.post('/tunigo-webhook', async (req, res) => {
   try {
-    const expectedSecret = process.env.FIABILO_WEBHOOK_SECRET;
+    const expectedSecret = process.env.TUNIGO_WEBHOOK_SECRET;
     if (expectedSecret) {
-      const providedSecret = req.headers['x-fiabilo-secret'] || req.query.secret;
+      const providedSecret = req.headers['x-tunigo-secret'] || req.query.secret;
       if (providedSecret !== expectedSecret) {
         return res.status(403).json({ message: 'Non autorisé' });
       }
@@ -412,6 +416,7 @@ router.post('/fiabilo-webhook', async (req, res) => {
 
     const order = await Order.findOne({
       $or: [
+        { 'tunigo.trackingCode': trackingCode },
         { 'fiabilo.trackingCode': trackingCode },
         { trackingNumber: trackingCode },
       ],
@@ -428,13 +433,13 @@ router.post('/fiabilo-webhook', async (req, res) => {
         status: state,
         reason: req.body.motif || null,
         trackingCode,
-        category: getFiabiloStateCategory(state),
+        category: getTunigoStateCategory(state),
       };
     } else {
-      tracking = await trackFiabiloShipment(trackingCode);
+      tracking = await trackTunigoShipment(trackingCode);
     }
 
-    const { orderModified, stockRestored } = await applyFiabiloTrackingToOrder(order, tracking);
+    const { orderModified, stockRestored } = await applyTunigoTrackingToOrder(order, tracking);
     if (stockRestored) {
       publishCatalogUpdate('stock');
     }
@@ -443,12 +448,12 @@ router.post('/fiabilo-webhook', async (req, res) => {
       message: 'Statut mis à jour avec succès',
       orderNumber: order.orderNumber,
       orderStatus: order.orderStatus,
-      fiabiloStatus: order.fiabilo?.status,
+      tunigoStatus: order.tunigo?.status,
       orderModified,
       stockRestored,
     });
   } catch (error) {
-    console.error('Erreur webhook Fiabilo:', error);
+    console.error('Erreur webhook Tunigo:', error);
     res.status(500).json({ message: 'Erreur lors du traitement du webhook' });
   }
 });
@@ -481,7 +486,7 @@ router.get('/guest/:orderNumber/:phone', guestOrderLimiter, async (req, res) => 
     }
 
     const live = req.query.live === '1' || req.query.live === 'true';
-    const trackingInfo = await attachFiabiloTrackingToOrder(order, { live });
+    const trackingInfo = await attachTunigoTrackingToOrder(order, { live });
     const mappedOrder = mapOrderImages(order);
 
     res.json({

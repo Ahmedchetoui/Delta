@@ -14,9 +14,9 @@ const {
   getQueueMode,
 } = require('./services/orderQueue');
 const {
-  startFiabiloSyncCron,
-  stopFiabiloSyncCron,
-} = require('./services/fiabiloService');
+  startTunigoSyncCron,
+  stopTunigoSyncCron,
+} = require('./services/tunigoService');
 const {
   addCatalogClient,
   closeCatalogRealtime,
@@ -376,7 +376,7 @@ const PORT = process.env.PORT || 5000;
 const HOST = process.env.HOST || '0.0.0.0';
 
 initOrderQueue();
-startFiabiloSyncCron();
+startTunigoSyncCron();
 
 app.listen(PORT, HOST, () => {
   console.log(`🚀 Serveur Delta Fashion démarré sur ${HOST}:${PORT}`);
@@ -390,7 +390,7 @@ app.listen(PORT, HOST, () => {
 
 async function shutdown(signal) {
   console.log(`\n${signal} reçu — arrêt gracieux...`);
-  stopFiabiloSyncCron();
+  stopTunigoSyncCron();
   await closeOrderQueue();
   await closeCatalogRealtime();
   await mongoose.connection.close();

@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 const Order = require('../models/Order');
 const Product = require('../models/Product');
-const { createFiabiloShipment } = require('./fiabiloService');
+const { createTunigoShipment } = require('./tunigoService');
 const {
   getAvailableStock,
   applyStockDeduction,
@@ -142,35 +142,35 @@ async function buildOrderItems(items, products, packId = null) {
   return { orderItems, subtotal, packInfo: appliedPackInfo };
 }
 
-async function syncOrderWithFiabilo(orderId, adminUserId = null) {
+async function syncOrderWithTunigo(orderId, adminUserId = null) {
   try {
     const order = await Order.findById(orderId);
     if (!order) return;
 
-    const result = await createFiabiloShipment(order);
+    const result = await createTunigoShipment(order);
     if (!result) return;
 
-    order.fiabilo = {
+    order.tunigo = {
       trackingCode: result.trackingCode,
       labelUrl: result.labelUrl,
       status: 'En attente',
       syncStatus: 'synced',
       error: null,
       syncedAt: new Date(),
-      confirmedBy: adminUserId || order.fiabilo?.confirmedBy || null,
-      confirmedAt: adminUserId ? new Date() : order.fiabilo?.confirmedAt || null,
+      confirmedBy: adminUserId || order.tunigo?.confirmedBy || null,
+      confirmedAt: adminUserId ? new Date() : order.tunigo?.confirmedAt || null,
     };
     if (order.orderStatus === 'pending') {
       order.orderStatus = 'confirmed';
     }
     await order.save();
   } catch (error) {
-    console.error(`[Fiabilo] Échec sync commande ${orderId}:`, error.message);
+    console.error(`[Tunigo] Échec sync commande ${orderId}:`, error.message);
     await Order.findByIdAndUpdate(orderId, {
       $set: {
-        'fiabilo.syncStatus': 'error',
-        'fiabilo.error': error.message,
-        'fiabilo.syncedAt': new Date(),
+        'tunigo.syncStatus': 'error',
+        'tunigo.error': error.message,
+        'tunigo.syncedAt': new Date(),
       },
     });
     throw error;
@@ -268,7 +268,7 @@ async function createOrderWithTransaction(orderData, userId, idempotencyKey = nu
       giftMessage,
       guestEmail: resolveGuestIdentifier(userId, normalizedShipping),
       stockDeducted: true,
-      fiabilo: { syncStatus: 'pending' },
+      tunigo: { syncStatus: 'pending' },
     };
 
     if (idempotencyKey && String(idempotencyKey).trim()) {
@@ -352,7 +352,7 @@ async function createOrderWithSequentialUpdates(orderData, userId, idempotencyKe
       giftMessage,
       guestEmail: resolveGuestIdentifier(userId, normalizedShipping),
       stockDeducted: true,
-      fiabilo: { syncStatus: 'pending' },
+      tunigo: { syncStatus: 'pending' },
     };
 
     if (idempotencyKey && String(idempotencyKey).trim()) {
@@ -467,7 +467,7 @@ module.exports = {
   OrderServiceError,
   createOrder,
   mapOrderResponse,
-  syncOrderWithFiabilo,
+  syncOrderWithTunigo,
   // Exporté pour les tests unitaires : le prix d'une offre doit toujours être
   // déterminé côté serveur, jamais par les données fournies par le client.
   buildOrderItems,

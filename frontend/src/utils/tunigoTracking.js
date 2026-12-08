@@ -1,4 +1,4 @@
-export function getFiabiloBadgeClass(category) {
+export function getTunigoBadgeClass(category) {
   switch (category) {
     case 'delivered':
       return 'bg-green-100 text-green-800';
@@ -14,3 +14,4 @@ export function getFiabiloBadgeClass(category) {
       return 'bg-gray-100 text-gray-800';
   }
 }
+

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { toast } from 'react-toastify';
 import { ArrowPathIcon, TruckIcon } from '@heroicons/react/24/outline';
 import api from '../services/api';
-import { getFiabiloBadgeClass } from '../utils/fiabiloTracking';
+import { getTunigoBadgeClass } from '../utils/tunigoTracking';
 import { useLanguage } from '../context/LanguageContext';
 
 const GuestOrderTracking = () => {
@@ -12,8 +12,8 @@ const GuestOrderTracking = () => {
   const [ordersList, setOrdersList] = useState([]);
   const [trackingOnly, setTrackingOnly] = useState(false);
   const [trackingCode, setTrackingCode] = useState('');
-  const [fiabiloTracking, setFiabiloTracking] = useState(null);
-  const [fiabiloError, setFiabiloError] = useState(null);
+  const [tunigoTracking, setTunigoTracking] = useState(null);
+  const [tunigoError, setTunigoError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [trackingLoading, setTrackingLoading] = useState(false);
 
@@ -26,18 +26,19 @@ const GuestOrderTracking = () => {
     setOrder(selectedOrder || null);
     setTrackingCode(
       data.trackingCode ||
+      selectedOrder?.tunigo?.trackingCode ||
       selectedOrder?.fiabilo?.trackingCode ||
       selectedOrder?.trackingNumber ||
       ''
     );
-    setFiabiloTracking(
-      data.fiabiloTracking ||
-      selectedOrder?.fiabiloTracking ||
+    setTunigoTracking(
+      data.tunigoTracking ||
+      selectedOrder?.tunigoTracking ||
       null
     );
-    setFiabiloError(
-      data.fiabiloTrackingError ||
-      selectedOrder?.fiabiloTrackingError ||
+    setTunigoError(
+      data.tunigoTrackingError ||
+      selectedOrder?.tunigoTrackingError ||
       null
     );
   };
@@ -57,9 +58,9 @@ const GuestOrderTracking = () => {
   const handleSelectOrder = (selectedOrder) => {
     setOrder(selectedOrder);
     applyOrderData(selectedOrder, {
-      trackingCode: selectedOrder?.fiabilo?.trackingCode || selectedOrder?.trackingNumber,
-      fiabiloTracking: selectedOrder?.fiabiloTracking,
-      fiabiloTrackingError: selectedOrder?.fiabiloTrackingError,
+      trackingCode: selectedOrder?.tunigo?.trackingCode || selectedOrder?.fiabilo?.trackingCode || selectedOrder?.trackingNumber,
+      tunigoTracking: selectedOrder?.tunigoTracking,
+      tunigoTrackingError: selectedOrder?.tunigoTrackingError,
     });
   };
 
@@ -82,8 +83,8 @@ const GuestOrderTracking = () => {
       setOrdersList([]);
       setTrackingOnly(false);
       setTrackingCode('');
-      setFiabiloTracking(null);
-      setFiabiloError(null);
+      setTunigoTracking(null);
+      setTunigoError(null);
     } finally {
       setLoading(false);
     }
@@ -185,7 +186,7 @@ const GuestOrderTracking = () => {
               <p className="text-xs text-gray-500 mt-2">
                 {lang === 'ar' 
                   ? 'رمز الطرد: رقم متكون من 9 أرقام أو أكثر. الهاتف: أخر 8 أرقام من رقم هاتفك.' 
-                  : 'Code colis : numéro à 9 chiffres ou plus sur l\'étiquette Fiabilo. Téléphone : les 8 derniers chiffres de votre numéro.'}
+                  : 'Code colis : numéro à 9 chiffres ou plus sur l\'étiquette Tunigo Delivery. Téléphone : les 8 derniers chiffres de votre numéro.'}
               </p>
             </div>
 
@@ -257,23 +258,23 @@ const GuestOrderTracking = () => {
 
             {trackingOnly && !order && (
               <div className="mb-6">
-                <h2 className="text-xl font-bold text-gray-900">{lang === 'ar' ? 'تتبع طرد فيابيلو' : 'Suivi colis Fiabilo'}</h2>
+                <h2 className="text-xl font-bold text-gray-900">{lang === 'ar' ? 'تتبع طرد تونيغو' : 'Suivi colis Tunigo Delivery'}</h2>
                 <p className="text-sm text-gray-600 mt-1">{lang === 'ar' ? 'رمز الطرد:' : 'Code colis :'} {trackingCode}</p>
               </div>
             )}
 
-            {order && !trackingCode && order.fiabilo?.syncStatus !== 'synced' && (
+            {order && !trackingCode && order.tunigo?.syncStatus !== 'synced' && order.fiabilo?.syncStatus !== 'synced' && (
               <div className="mb-6 p-4 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-600">
-                {lang === 'ar' ? 'سيكون تتبع التوصيل متوفراً فور شحن طردك.' : 'Le suivi livraison Fiabilo sera disponible après l\'envoi de votre colis.'}
+                {lang === 'ar' ? 'سيكون تتبع التوصيل متوفراً فور شحن طردك.' : 'Le suivi livraison Tunigo Delivery sera disponible après l\'envoi de votre colis.'}
               </div>
             )}
 
-            {(trackingCode || fiabiloTracking) && (
+            {(trackingCode || tunigoTracking) && (
               <div className="mb-6 p-4 bg-orange-50 border border-orange-200 rounded-lg">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
                   <h3 className="text-lg font-semibold text-orange-900 flex items-center">
                     <TruckIcon className="h-5 w-5 mr-2 rtl:mr-0 rtl:ml-2" />
-                    {lang === 'ar' ? 'حالة التوصيل' : 'État livraison Fiabilo'}
+                    {lang === 'ar' ? 'حالة التوصيل' : 'État livraison Tunigo Delivery'}
                   </h3>
                   {trackingCode && (
                     <button
@@ -294,18 +295,18 @@ const GuestOrderTracking = () => {
                   </p>
                 )}
 
-                {fiabiloError && (
-                  <p className="text-sm text-red-700">{fiabiloError}</p>
+                {tunigoError && (
+                  <p className="text-sm text-red-700">{tunigoError}</p>
                 )}
 
-                {fiabiloTracking && (
+                {tunigoTracking && (
                   <div className="space-y-2">
-                    <span className={`inline-flex px-3 py-1 rounded-full text-sm font-medium ${getFiabiloBadgeClass(fiabiloTracking.category)}`}>
-                      {fiabiloTracking.status}
+                    <span className={`inline-flex px-3 py-1 rounded-full text-sm font-medium ${getTunigoBadgeClass(tunigoTracking.category)}`}>
+                      {tunigoTracking.status}
                     </span>
-                    {fiabiloTracking.reason && (
+                    {tunigoTracking.reason && (
                       <p className="text-sm text-orange-800">
-                        <span className="font-medium">{lang === 'ar' ? 'السبب:' : 'Motif :'}</span> {fiabiloTracking.reason}
+                        <span className="font-medium">{lang === 'ar' ? 'السبب:' : 'Motif :'}</span> {tunigoTracking.reason}
                       </p>
                     )}
                   </div>

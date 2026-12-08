@@ -175,6 +175,7 @@ async function deductOrderStock(order) {
 
   try {
     for (const item of order.items) {
+      if (!item.product) continue;
       const product = await Product.findById(item.product).session(session);
       if (!product) {
         throw new Error('Produit introuvable lors de la déduction de stock');
@@ -195,6 +196,7 @@ async function deductOrderStock(order) {
     const msg = error?.message || '';
     if (error?.code === 20 || msg.includes('Transaction numbers are only allowed') || msg.includes('replica set')) {
       for (const item of order.items) {
+        if (!item.product) continue;
         const product = await Product.findById(item.product);
         if (!product) {
           throw new Error('Produit introuvable lors de la déduction de stock');
@@ -221,6 +223,7 @@ async function restoreOrderStock(order) {
     session.startTransaction();
 
     for (const item of order.items) {
+      if (!item.product) continue;
       const product = await Product.findById(item.product).session(session);
       if (!product) continue;
 
@@ -236,6 +239,7 @@ async function restoreOrderStock(order) {
     const msg = error?.message || '';
     if (error?.code === 20 || msg.includes('Transaction numbers are only allowed') || msg.includes('replica set')) {
       for (const item of order.items) {
+        if (!item.product) continue;
         const product = await Product.findById(item.product);
         if (!product) continue;
 

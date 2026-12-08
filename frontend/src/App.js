@@ -43,7 +43,8 @@ const AdminCategories = React.lazy(() => import('./pages/admin/AdminCategories')
 const AdminBanners = React.lazy(() => import('./pages/admin/AdminBanners'));
 const AdminCustomers = React.lazy(() => import('./pages/admin/AdminCustomers'));
 const AdminOrders = React.lazy(() => import('./pages/admin/AdminOrders'));
-const AdminFiabilo = React.lazy(() => import('./pages/admin/AdminFiabilo'));
+const AdminTunigo = React.lazy(() => import('./pages/admin/AdminTunigo'));
+const AdminTunigoBatch = React.lazy(() => import('./pages/admin/AdminTunigoBatch'));
 const AdminRequests = React.lazy(() => import('./pages/admin/AdminRequests'));
 const AdminAnalytics = React.lazy(() => import('./pages/admin/AdminAnalytics'));
 
@@ -156,11 +157,17 @@ function App() {
                 <AdminOrders />
               </AdminRoute>
             } />
-            <Route path="/admin/fiabilo" element={
+            <Route path="/admin/tunigo" element={
               <AdminRoute>
-                <AdminFiabilo />
+                <AdminTunigo />
               </AdminRoute>
             } />
+            <Route path="/admin/tunigo/batch" element={
+              <AdminRoute>
+                <AdminTunigoBatch />
+              </AdminRoute>
+            } />
+            <Route path="/admin/fiabilo" element={<Navigate to="/admin/tunigo" replace />} />
             <Route path="/admin/requests" element={
               <AdminRoute>
                 <AdminRequests />
